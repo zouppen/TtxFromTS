@@ -77,12 +77,12 @@ namespace TtxFromTS.DVB
         /// </summary>
         /// <param name="data">The data to be decoded.</param>
         /// <returns>A list of transport stream packets.</returns>
-        public List<TsPacket> DecodePackets(byte[] data)
+        public List<TsPacket> DecodePackets(byte[] data, int dataSize = 0)
         {
             // Create a list of TS packets to return
             List<TsPacket> tsPackets = new List<TsPacket>();
             // Get packets from the data
-            TsPacket[]? decodedTsPackets = GetTsPacketsFromData(data);
+            TsPacket[]? decodedTsPackets = GetTsPacketsFromData(data, dataSize);
             // Return empty list if no packets were decoded
             if (decodedTsPackets == null)
             {

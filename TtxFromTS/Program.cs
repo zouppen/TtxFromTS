@@ -31,6 +31,11 @@ namespace TtxFromTS
         /// Indicates if a warning for non-teletext packets has been output.
         /// </summary>
         private static bool _invalidPacketWarning = false;
+
+        /// <summary>
+        /// Indicates if the application is reading from standard input.
+        /// </summary>
+        private static bool _standardInput = false;
         #endregion
 
         #region Properties
@@ -39,6 +44,36 @@ namespace TtxFromTS
         /// </summary>
         /// <value>The options.</value>
         public static Options Options { get; private set; } = new Options();
+
+        /// <summary>
+        /// Gets if the application is reading from standard input.
+        /// </summary>
+        /// <value><c>true</c> if standard input is being read, <c>false</c> if not.</value>
+        public static bool StandardInput => _standardInput;
+
+        /// <summary>
+        /// Gets the input source name to use in output metadata.
+        /// </summary>
+        /// <value>The input source name.</value>
+        public static string InputSourceName => _standardInput ? "stdin" : Options.InputPath!;
+
+        /// <summary>
+        /// Gets the input source basename to use for default output paths.
+        /// </summary>
+        /// <value>The input source basename.</value>
+        public static string InputSourceBaseName
+        {
+            get
+            {
+                if (_standardInput)
+                {
+                    return "stdin";
+                }
+                string fileName = Path.GetFileName(Options.InputPath!);
+                int extensionIndex = fileName.LastIndexOf('.');
+                return extensionIndex == -1 ? fileName : fileName.Substring(0, extensionIndex);
+            }
+        }
         #endregion
 
         #region Main Application Methods
@@ -59,13 +94,13 @@ namespace TtxFromTS
             }
             // Setup output
             SetupOutput();
-            // Open the file and process it
-            using (FileStream fileStream = Options.InputFile!.OpenRead())
+            // Open the input stream and process it
+            using (Stream inputStream = OpenInputStream())
             {
                 // Output a list of services if enabled
                 if (Options.ListServices)
                 {
-                    OutputServiceList(fileStream);
+                    OutputServiceList((FileStream)inputStream);
                     return (int)ExitCodes.Success;
                 }
                 // Get the packet ID to be decoded
@@ -76,6 +111,7 @@ namespace TtxFromTS
                 }
                 else
                 {
+                    FileStream fileStream = (FileStream)inputStream;
                     int pmtPID = GetProgramMappingTablePIDFromServiceID(fileStream, Options.ServiceIdentifier!);
                     if (pmtPID == -1)
                     {
@@ -90,12 +126,25 @@ namespace TtxFromTS
                     }
                 }
                 // Decode teletext
-                DecodeTeletext(fileStream, packetID);
+                DecodeTeletext(inputStream, packetID);
             }
             // Finish the output and log stats
             _output!.FinishOutput();
             Logger.OutputStats(_tsDecoder.PacketsReceived, _tsDecoder.PacketsDecoded, _output.Statistics);
             return (int)ExitCodes.Success;
+        }
+
+        /// <summary>
+        /// Opens the configured input stream.
+        /// </summary>
+        /// <returns>The input stream.</returns>
+        private static Stream OpenInputStream()
+        {
+            if (_standardInput)
+            {
+                return Console.OpenStandardInput();
+            }
+            return File.OpenRead(Options.InputPath!);
         }
 
         /// <summary>
@@ -149,10 +198,11 @@ namespace TtxFromTS
             byte[] data = new byte[1316];
             PATFactory patFactory = new PATFactory();
             // Keep processing until the end of the file has been reached
-            while (fileStream.Read(data, 0, 1316) > 0)
+            int bytesRead;
+            while ((bytesRead = fileStream.Read(data, 0, 1316)) > 0)
             {
                 // Decode TS packets from the data
-                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data);
+                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data, bytesRead);
                 // If TS packets have been returned, add them to the PAT factory and find the PMT ID if a table is returned
                 foreach (TsPacket tsPacket in tsPackets)
                 {
@@ -189,10 +239,11 @@ namespace TtxFromTS
             byte[] data = new byte[1316];
             PMTFactory pmtFactory = new PMTFactory();
             // Keep processing until the end of the file has been reached
-            while (fileStream.Read(data, 0, 1316) > 0)
+            int bytesRead;
+            while ((bytesRead = fileStream.Read(data, 0, 1316)) > 0)
             {
                 // Decode TS packets from the data
-                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data);
+                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data, bytesRead);
                 // If TS packets have been returned, add them to the PMT factory and find the teletext PID if a table is returned
                 foreach (TsPacket tsPacket in tsPackets)
                 {
@@ -238,10 +289,11 @@ namespace TtxFromTS
             byte[] data = new byte[1316];
             SDTFactory sdtFactory = new SDTFactory();
             // Keep processing until the end of the file has been reached
-            while (fileStream.Read(data, 0, 1316) > 0)
+            int bytesRead;
+            while ((bytesRead = fileStream.Read(data, 0, 1316)) > 0)
             {
                 // Decode TS packets from the data
-                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data);
+                List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data, bytesRead);
                 // If TS packets have been returned, add them to the SDT factory and output the list of services if one is returned
                 foreach (TsPacket tsPacket in tsPackets)
                 {
@@ -266,10 +318,13 @@ namespace TtxFromTS
         /// </summary>
         /// <param name="fileStream">The file stream to read from.</param>
         /// <param name="packetID">The packet ID to decode.</param>
-        private static void DecodeTeletext(FileStream fileStream, int packetID)
+        private static void DecodeTeletext(Stream inputStream, int packetID)
         {
             // Reset the file stream
-            fileStream.Position = 0;
+            if (inputStream.CanSeek)
+            {
+                inputStream.Position = 0;
+            }
             // Set the packet ID to be decoded
             _tsDecoder.PacketID = packetID;
             // Initialise data buffer and processing state
@@ -281,10 +336,11 @@ namespace TtxFromTS
             while (!finished)
             {
                 // Decode data if there's more bytes available, otherwise finish or loop
-                if (fileStream.Read(data, 0, 1316) > 0)
+                int bytesRead = inputStream.Read(data, 0, 1316);
+                if (bytesRead > 0)
                 {
                     // Decode TS packets from the data
-                    List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data);
+                    List<TsPacket> tsPackets = _tsDecoder!.DecodePackets(data, bytesRead);
                     // If TS packets have been returned, process teletext packets from them and output them
                     foreach (TsPacket tsPacket in tsPackets)
                     {
@@ -307,9 +363,9 @@ namespace TtxFromTS
                         }
                     }
                     // If not set to loop, log the progress in increments of 10%
-                    if (!Options.Loop)
+                    if (!Options.Loop && inputStream.CanSeek)
                     {
-                        double currentPercentage = (double)fileStream.Position / (double)fileStream.Length * 100;
+                        double currentPercentage = (double)inputStream.Position / (double)inputStream.Length * 100;
                         if (currentPercentage >= loggedPercentage + 10)
                         {
                             loggedPercentage = (int)currentPercentage;
@@ -333,7 +389,7 @@ namespace TtxFromTS
                     // If looping is enabled reset the file back to the start, otherwise finish processing
                     if (Options.Loop)
                     {
-                        fileStream.Position = 0;
+                        inputStream.Position = 0;
                         pesFactory.Reset();
                     }
                     else
@@ -394,15 +450,38 @@ namespace TtxFromTS
                 // Return failure
                 return false;
             }
+            // Read from standard input if no input path is provided, or if - is provided as the input path
+            _standardInput = string.IsNullOrEmpty(Options.InputPath) || Options.InputPath == "-" || Options.InputPath == "/dev/stdin";
+            // Validate input source options
+            if (!_standardInput && !File.Exists(Options.InputPath))
+            {
+                Logger.OutputError("Input file could not be found");
+                return false;
+            }
             // If a service list is requested, ignore all the other options, they're not required
             if (Options.ListServices)
             {
+                if (_standardInput)
+                {
+                    Logger.OutputError("An input file must be provided when listing services");
+                    return false;
+                }
                 return true;
+            }
+            if (_standardInput && Options.ServiceIdentifier != 0)
+            {
+                Logger.OutputError("A packet ID must be provided when reading from standard input");
+                return false;
+            }
+            if (_standardInput && Options.Loop)
+            {
+                Logger.OutputWarning("Looping has been enabled but it is not supported when reading from standard input");
+                Options.Loop = false;
             }
             // Check either a packet ID or service ID has been provided
             if (Options.PacketIdentifier == 0 && Options.ServiceIdentifier == 0)
             {
-                Logger.OutputError("A packet ID or service ID must be provided");
+                Logger.OutputError(_standardInput ? "A packet ID must be provided when reading from standard input" : "A packet ID or service ID must be provided");
                 return false;
             }
             // Output a warning if both a packet ID and service ID has been provided

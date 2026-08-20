@@ -53,7 +53,7 @@ namespace TtxFromTS.Output
         public T42Output()
         {
             // Set output file path
-            _filePath = string.IsNullOrEmpty(Program.Options.OutputPath) ? Path.ChangeExtension(Program.Options.InputFile!.FullName, "t42") : Program.Options.OutputPath;
+            _filePath = string.IsNullOrEmpty(Program.Options.OutputPath) ? Path.ChangeExtension(Program.InputSourceBaseName, "t42") : Program.Options.OutputPath;
             // If the file already exists throw an exception
             if (File.Exists(_filePath))
             {

@@ -18,8 +18,8 @@ By default TtxFromTS will output TTI files, which will be placed in a subdirecto
 
 These arguments are available to use:
 
-* `-i` **(required)** The input transport stream file.
-* `--pid` **(required if service ID not specified)** The packet identifier of the teletext elementary stream to be decoded.
+* `-i` The input transport stream file, `-`, or `/dev/stdin` to read from standard input. If not specified, standard input is used.
+* `--pid` **(required if service ID not specified, or when reading standard input)** The packet identifier of the teletext elementary stream to be decoded.
 * `--sid` **(required if packet ID not specified)** The identifier of the television service containing the teletext service to be decoded.
 * `--list-services` Outputs a list of services and their service identifiers. The PID and SID arguments aren't required if this is used.
 * `--cycle` The cycle time to be used between subpages in seconds. Must be greater than 1 second, defaults to 10 seconds.
@@ -35,6 +35,26 @@ These arguments are available to use:
 ```bash
 TxtFromTS --pid 1234 -i "C:\Path\To\File.ts"
 ```
+
+### Real-time processing
+
+Input can also be piped to standard input. The following example
+decodes teletext from Yle in streaming fashion:
+
+```bash
+dvbv5-zap 'Yle TV1 HD' -c dvb_channel.conf -E -o - | TxtFromTS --pid 5100 --output ttx-live
+```
+
+The channel name and PID are broadcaster specific, of course.
+
+The output is written to a directory `ttx-live`. The files update
+atomically (inode changes) and can be monitored for changes with
+inotify-tools, for example
+`inotifywait -e MOVED_TO -m ttx-live --format %f`.
+
+In case you want to minimize data flow from `dvbv5-zap`, you may edit
+`dvb_channel.conf` to include only the teletext PID, then no
+video/audio information is collected.
 
 I've found a problem
 --------------------

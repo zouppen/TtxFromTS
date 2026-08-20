@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using CommandLineParser.Arguments;
 
 namespace TtxFromTS
@@ -13,8 +12,8 @@ namespace TtxFromTS
         /// Gets or sets the input file.
         /// </summary>
         /// <value>The input file.</value>
-        [FileArgument('i', "input", Description = "Input TS file to read", Optional = false, FileMustExist = true)]
-        public FileInfo? InputFile { get; set; }
+        [ValueArgument(typeof(string), 'i', "input", Description = "Input TS file to read, or - to read standard input")]
+        public string? InputPath { get; set; }
 
         /// <summary>
         /// Gets or sets the packet identifier.

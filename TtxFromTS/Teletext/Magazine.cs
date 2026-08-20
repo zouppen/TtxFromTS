@@ -84,6 +84,11 @@ namespace TtxFromTS.Teletext
         /// </summary>
         /// <value>The list of AIT page numbers.</value>
         public List<string> AdditionalInformationTablePages { get; private set; } = new List<string>();
+
+        /// <summary>
+        /// Occurs when a page has been saved to a carousel.
+        /// </summary>
+        public event Action<Magazine, Carousel, Page>? PageSaved;
         #endregion
 
         #region Constructor
@@ -135,6 +140,11 @@ namespace TtxFromTS.Teletext
         public void SerialHeaderReceived() => SavePage();
 
         /// <summary>
+        /// Saves any page currently being decoded.
+        /// </summary>
+        public void Flush() => SavePage();
+
+        /// <summary>
         /// Saves the page currently being decoded.
         /// </summary>
         private void SavePage()
@@ -160,12 +170,14 @@ namespace TtxFromTS.Teletext
             if (existingCarousel == null)
             {
                 Carousel carousel = new Carousel { Number = _currentPage.Number };
-                carousel.AddPage(_currentPage);
+                Page savedPage = carousel.AddPage(_currentPage);
                 Pages.Add(carousel);
+                PageSaved?.Invoke(this, carousel, savedPage);
             }
             else
             {
-                existingCarousel.AddPage(_currentPage);
+                Page savedPage = existingCarousel.AddPage(_currentPage);
+                PageSaved?.Invoke(this, existingCarousel, savedPage);
             }
             // Clear the page
             _currentPage = null;

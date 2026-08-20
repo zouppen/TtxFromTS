@@ -27,7 +27,7 @@ namespace TtxFromTS.Teletext
         /// Adds a teletext page to the carousel.
         /// </summary>
         /// <param name="page">The teletext page to add to the carousel.</param>
-        public void AddPage(Page page)
+        public Page AddPage(Page page)
         {
             // Check if a page with the same subcode is already in the list
             Page? existingPage = Pages.Find(x => x.Subcode == page.Subcode);
@@ -39,16 +39,19 @@ namespace TtxFromTS.Teletext
                 {
                     Pages.Remove(existingPage);
                     Pages.Add(page);
+                    return page;
                 }
                 else
                 {
                     existingPage.MergeUpdate(page);
+                    return existingPage;
                 }
             }
             else
             {
                 // Add the page to the list of pages
                 Pages.Add(page);
+                return page;
             }
         }
         #endregion

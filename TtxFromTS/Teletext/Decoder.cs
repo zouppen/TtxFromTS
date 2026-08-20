@@ -105,6 +105,17 @@ namespace TtxFromTS.Teletext
         }
 
         /// <summary>
+        /// Saves any pages currently being decoded.
+        /// </summary>
+        public void Flush()
+        {
+            foreach (Magazine magazine in Magazine)
+            {
+                magazine.Flush();
+            }
+        }
+
+        /// <summary>
         /// Decodes from a header packet if the service is being transmitted serially, and signals a header to the magazines if it is.
         /// </summary>
         /// <param name="packet">The teletext packet to be decoded.</param>

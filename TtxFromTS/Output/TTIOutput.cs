@@ -48,6 +48,16 @@ namespace TtxFromTS.Output
         /// The teletext decoder.
         /// </summary>
         private readonly Decoder _teletextDecoder;
+
+        /// <summary>
+        /// The output directory.
+        /// </summary>
+        private readonly DirectoryInfo _outputDirectory;
+
+        /// <summary>
+        /// Indicates if pages should be written as soon as they are decoded.
+        /// </summary>
+        private readonly bool _liveOutput;
         #endregion
 
         #region Properties
@@ -77,7 +87,19 @@ namespace TtxFromTS.Output
         /// <summary>
         /// Initialises a new instance of the <see cref="T:TtxFromTS.Output.TTIOutput"/> class.
         /// </summary>
-        public TTIOutput() => _teletextDecoder = new Decoder();
+        public TTIOutput()
+        {
+            _teletextDecoder = new Decoder();
+            _liveOutput = Program.StandardInput;
+            _outputDirectory = Directory.CreateDirectory(OutputDirectoryName());
+            if (_liveOutput)
+            {
+                foreach (Magazine magazine in _teletextDecoder.Magazine)
+                {
+                    magazine.PageSaved += OutputLivePage;
+                }
+            }
+        }
         #endregion
 
         #region Generic Output Methods
@@ -92,15 +114,22 @@ namespace TtxFromTS.Output
         /// </summary>
         public void FinishOutput()
         {
+            // Save any page still being decoded
+            _teletextDecoder.Flush();
             // If no pages have been decoded finish execution
             if (_teletextDecoder.TotalPages == 0)
             {
                 return;
             }
-            // Use provided output directory, or get the output directory name from the input filename if not provided
-            string directoryName = string.IsNullOrEmpty(Program.Options.OutputPath) ? Program.Options.InputFile!.Name.Substring(0, Program.Options.InputFile.Name.LastIndexOf('.')) : Program.Options.OutputPath;
-            // Create the directory to store the pages in
-            DirectoryInfo outputDirectory = Directory.CreateDirectory(directoryName);
+            if (_liveOutput)
+            {
+                // Create a vbit2 configuration file if it hasn't been disabled
+                if (!Program.Options.DisableConfig)
+                {
+                    OutputVbitConfig(_outputDirectory, true);
+                }
+                return;
+            }
             // Loop through each magazine to retrieve pages
             foreach (Magazine magazine in _teletextDecoder.Magazine)
             {
@@ -118,13 +147,13 @@ namespace TtxFromTS.Output
                     {
                         foreach (Page page in carousel.Pages.OrderBy(x => x.Subcode).ToList())
                         {
-                            OutputTTIFile(outputDirectory, $"{magazine.Number}{carousel.Number}-{page.Subcode}", PageData(magazine, page));
+                            OutputTTIFile(_outputDirectory, $"{magazine.Number}{carousel.Number}-{page.Subcode}", PageData(magazine, page));
                         }
                     }
                     else
                     {
                         // Output a TTI file for the carousel
-                        OutputTTIFile(outputDirectory, magazine.Number + carousel.Number, CarouselData(magazine, carousel));
+                        OutputTTIFile(_outputDirectory, magazine.Number + carousel.Number, CarouselData(magazine, carousel));
                     }
                 }
                 // If the magazine has enhancements, output them to a TTI file
@@ -132,43 +161,62 @@ namespace TtxFromTS.Output
                 {
                     // Log that enhancements are being output
                     Logger.OutputInfo($"Outputting enhancements for magazine {magazine.Number}");
-                    OutputTTIFile(outputDirectory, magazine.Number + "FF", MagazineEnhancementData(magazine));
+                    OutputTTIFile(_outputDirectory, magazine.Number + "FF", MagazineEnhancementData(magazine));
                 }
             }
             // Create a vbit2 configuration file if it hasn't been disabled
             if (!Program.Options.DisableConfig)
             {
-                OutputVbitConfig(outputDirectory);
+                OutputVbitConfig(_outputDirectory);
             }
         }
         #endregion
 
         #region File Output Methods
         /// <summary>
+        /// Gets the output directory name.
+        /// </summary>
+        /// <returns>The output directory name.</returns>
+        private string OutputDirectoryName() => string.IsNullOrEmpty(Program.Options.OutputPath) ? Program.InputSourceBaseName : Program.Options.OutputPath;
+
+        /// <summary>
+        /// Outputs a saved page in live output mode.
+        /// </summary>
+        /// <param name="magazine">The magazine the page belongs to.</param>
+        /// <param name="carousel">The carousel the page belongs to.</param>
+        /// <param name="page">The page to output.</param>
+        private void OutputLivePage(Magazine magazine, Carousel carousel, Page page)
+        {
+            string pageNumber = Program.Options.SplitSubpages ? $"{magazine.Number}{carousel.Number}-{page.Subcode}" : magazine.Number + carousel.Number;
+            OutputTTIFile(_outputDirectory, pageNumber, Program.Options.SplitSubpages ? PageData(magazine, page) : CarouselData(magazine, carousel), true);
+        }
+
+        /// <summary>
         /// Outputs a TTI file.
         /// </summary>
         /// <param name="outputDirectory">The directory the TTI file should be output to.</param>
         /// <param name="pageNumber">The page number the TTI file is for.</param>
         /// <param name="payload">The payload of encoded data to be output within the TTI file.</param>
-        private void OutputTTIFile(DirectoryInfo outputDirectory, string pageNumber, List<string> payload)
+        private void OutputTTIFile(DirectoryInfo outputDirectory, string pageNumber, List<string> payload, bool overwrite = false)
         {
             // Set output file path
             string filePath = $"{outputDirectory.FullName}{Path.DirectorySeparatorChar}P{pageNumber}.tti";
             // If the file already exists, output a warning and skip it
-            if (File.Exists(filePath))
+            if (File.Exists(filePath) && !overwrite)
             {
                 Logger.OutputWarning($"P{pageNumber}.tti already exists - skipping");
                 return;
             }
+            string writePath = overwrite ? $"{filePath}.{Guid.NewGuid():N}.tmp" : filePath;
             // Write the TTI file
-            using (StreamWriter streamWriter = new StreamWriter(File.Open(filePath, FileMode.Create), Encoding.ASCII))
+            using (StreamWriter streamWriter = new StreamWriter(File.Open(writePath, FileMode.Create), Encoding.ASCII))
             {
                 // Write description
                 streamWriter.WriteLine("DE,Exported by TtxFromTS");
                 // Write destination inserter
                 streamWriter.WriteLine("DS,inserter");
                 // Write source file
-                streamWriter.WriteLine($"SP,{Program.Options.InputFile}");
+                streamWriter.WriteLine($"SP,{Program.InputSourceName}");
                 // Write cycle time
                 streamWriter.WriteLine($"CT,{Program.Options.CycleTime},T");
                 // Write the provided payload
@@ -177,13 +225,17 @@ namespace TtxFromTS.Output
                     streamWriter.WriteLine(line);
                 }
             }
+            if (overwrite)
+            {
+                File.Move(writePath, filePath, true);
+            }
         }
 
         /// <summary>
         /// Outputs a vbit configuration file.
         /// </summary>
         /// <param name="outputDirectory">The directory the configuration file should be output to.</param>
-        private void OutputVbitConfig(DirectoryInfo outputDirectory)
+        private void OutputVbitConfig(DirectoryInfo outputDirectory, bool overwrite = false)
         {
             // Retrieve the initial page, if set, otherwise use the first page of the first magazine (usually P100)
             Page? initialPage = null;
@@ -287,13 +339,14 @@ namespace TtxFromTS.Output
             // Set the config file location
             string filePath = $"{outputDirectory.FullName}{Path.DirectorySeparatorChar}vbit.conf";
             // If the file already exists, output a warning and skip it
-            if (File.Exists(filePath))
+            if (File.Exists(filePath) && !overwrite)
             {
                 Logger.OutputWarning($"Unable to create config file - file already exists");
                 return;
             }
+            string writePath = overwrite ? $"{filePath}.{Guid.NewGuid():N}.tmp" : filePath;
             // Write the config file
-            using (StreamWriter streamWriter = new StreamWriter(File.Open(filePath, FileMode.Create), Encoding.ASCII))
+            using (StreamWriter streamWriter = new StreamWriter(File.Open(writePath, FileMode.Create), Encoding.ASCII))
             {
                 // Write header template
                 streamWriter.WriteLine($"header_template={headerTemplate}");
@@ -305,6 +358,10 @@ namespace TtxFromTS.Output
                 streamWriter.WriteLine($"status_display={_teletextDecoder.StatusDisplay}");
                 // Write network identification code
                 streamWriter.WriteLine($"network_identification_code={_teletextDecoder.NetworkID}");
+            }
+            if (overwrite)
+            {
+                File.Move(writePath, filePath, true);
             }
         }
         #endregion
