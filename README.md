@@ -24,6 +24,7 @@ These arguments are available to use:
 * `--list-services` Outputs a list of services and their service identifiers. The PID and SID arguments aren't required if this is used.
 * `--cycle` The cycle time to be used between subpages in seconds. Must be greater than 1 second, defaults to 10 seconds.
 * `--include-subs` Enables decoding of teletext subtitle packets.
+* `--split-subpages` Outputs each subpage to a separate TTI file.
 * `--no-config` Disables creation of a vbit2 configuration file when outputting TTI files.
 * `--type` The type of output required. Valid options are `TTI`, `T42`, `StdOut` and `WebSocket`. Defaults to TTI.
 * `--port` The port number to be used by the WebSocket server. Defaults to port 80.

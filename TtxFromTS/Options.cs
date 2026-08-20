@@ -59,6 +59,13 @@ namespace TtxFromTS
         public bool IncludeSubtitles { get; set; }
 
         /// <summary>
+        /// Gets or sets if subpages should be output to separate TTI files.
+        /// </summary>
+        /// <value><c>true</c> if subpages should be split, <c>false</c> if not.</value>
+        [SwitchArgument("split-subpages", false, Description = "Outputs each subpage to a separate TTI file")]
+        public bool SplitSubpages { get; set; }
+
+        /// <summary>
         /// Gets or sets if creating a vbit2 configuration file should be disabled.
         /// </summary>
         /// <value><c>true</c> if a config file should not be created, <c>false</c> if it should.</value>

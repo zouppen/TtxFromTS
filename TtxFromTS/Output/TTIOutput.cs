@@ -114,8 +114,18 @@ namespace TtxFromTS.Output
                 {
                     // Log the carousel page number being output
                     Logger.OutputInfo($"Outputting P{magazine.Number}{carousel.Number}");
-                    // Output a TTI file for the carousel
-                    OutputTTIFile(outputDirectory, magazine.Number + carousel.Number, CarouselData(magazine, carousel));
+                    if (Program.Options.SplitSubpages)
+                    {
+                        foreach (Page page in carousel.Pages.OrderBy(x => x.Subcode).ToList())
+                        {
+                            OutputTTIFile(outputDirectory, $"{magazine.Number}{carousel.Number}-{page.Subcode}", PageData(magazine, page));
+                        }
+                    }
+                    else
+                    {
+                        // Output a TTI file for the carousel
+                        OutputTTIFile(outputDirectory, magazine.Number + carousel.Number, CarouselData(magazine, carousel));
+                    }
                 }
                 // If the magazine has enhancements, output them to a TTI file
                 if (magazine.EnhancementData.Any(x => x != null))
@@ -313,155 +323,170 @@ namespace TtxFromTS.Output
             // Loop through each subpage in order of subcode, writing each one sequentially
             foreach (Page page in carousel.Pages.OrderBy(x => x.Subcode).ToList())
             {
-                // Set page type and encoding
-                PageType pageType;
-                PageEncoding pageEncoding;
-                string pageNumber = magazine.Number.ToString() + page.Number;
-                if (page.Number == "F0") // TOP BTT
+                payload.AddRange(PageData(magazine, page));
+            }
+            // Return the payload
+            return payload;
+        }
+
+        /// <summary>
+        /// Provides the data from a page as lines to be inserted in to a TTI file.
+        /// </summary>
+        /// <returns>A list of strings containing data to be written to the TTI file.</returns>
+        /// <param name="magazine">The magazine the page belongs to.</param>
+        /// <param name="page">The page to output.</param>
+        private List<string> PageData(Magazine magazine, Page page)
+        {
+            // Create payload data to return
+            List<string> payload = new List<string>();
+            // Set page type and encoding
+            PageType pageType;
+            PageEncoding pageEncoding;
+            string pageNumber = magazine.Number.ToString() + page.Number;
+            if (page.Number == "F0") // TOP BTT
+            {
+                pageType = PageType.BasicTOPTable;
+                pageEncoding = PageEncoding.Hamming84;
+            }
+            else if (magazine.MultipageTablePages.Contains(pageNumber)) // TOP MPT
+            {
+                pageType = PageType.MultipageTable;
+                pageEncoding = PageEncoding.Hamming84;
+            }
+            else if (magazine.AdditionalInformationTablePages.Contains(pageNumber)) // TOP AIT
+            {
+                pageType = PageType.AdditionalInformationTable;
+                pageEncoding = PageEncoding.HammingWithOddParity;
+            }
+            else if (magazine.MultipageExtensionPages.Contains(pageNumber)) // TOP MPT-EX
+            {
+                pageType = PageType.MultipageExtension;
+                pageEncoding = PageEncoding.Hamming84;
+            }
+            else if (page.Number == "FE") // MOT
+            {
+                pageType = PageType.MagazineOrganisationTable;
+                pageEncoding = PageEncoding.Hamming84;
+            }
+            else if (magazine.GlobalObjectPage == pageNumber) // GPOP
+            {
+                pageType = PageType.GlobalObjectDefinition;
+                pageEncoding = PageEncoding.Hamming2418;
+            }
+            else if (magazine.ObjectPages.Contains(pageNumber)) // POP
+            {
+                pageType = PageType.ObjectDefinition;
+                pageEncoding = PageEncoding.Hamming2418;
+            }
+            else if (magazine.GDRCSPages.Contains(pageNumber)) // GDRCS
+            {
+                pageType = PageType.GlobalDRCS;
+                pageEncoding = PageEncoding.OddParity;
+            }
+            else if (magazine.DRCSPages.Contains(pageNumber)) // DRCS
+            {
+                pageType = PageType.DRCS;
+                pageEncoding = PageEncoding.OddParity;
+            }
+            else
+            {
+                pageType = PageType.BasicLevel1;
+                pageEncoding = PageEncoding.OddParity;
+            }
+            // Add page number to payload
+            payload.Add($"PN,{magazine.Number}{page.Number}{page.Subcode.Substring(2)}");
+            // Add subcode to payload
+            payload.Add($"SC,{page.Subcode}");
+            // Add the page function to the payload for pages that aren't standard level 1 pages
+            if (pageType != PageType.BasicLevel1 || pageEncoding != PageEncoding.OddParity)
+            {
+                payload.Add($"PF,{(int)pageType},{(int)pageEncoding}");
+            }
+            // Create page status bits
+            BitArray statusBits = new BitArray(16);
+            // Set status flag bits
+            statusBits[2] = page.MagazineSerial; // Magazine serial
+            statusBits[7] = true; // Transmit page
+            statusBits[8] = page.Newsflash; // Newsflash
+            statusBits[9] = page.Subtitles; // Subtitle
+            statusBits[10] = page.SuppressHeader; // Suppress Header
+            statusBits[13] = page.InhibitDisplay; // Inhibit Display
+            // Set status language bits if page is a standard level 1 page or a TOP Additional Information Table
+            if (pageType == PageType.BasicLevel1 || pageType == PageType.AdditionalInformationTable)
+            {
+                statusBits[0] = Convert.ToBoolean(((int)page.NationalOptionCharacterSubset & 0x02) >> 1); // Language (C13)
+                statusBits[1] = Convert.ToBoolean((int)page.NationalOptionCharacterSubset & 0x01); // Language (C14)
+                statusBits[15] = Convert.ToBoolean(((int)page.NationalOptionCharacterSubset & 0x03) >> 2); // Language (C12)
+            }
+            // Add the page status to the payload
+            byte[] statusBytes = new byte[2];
+            statusBits.CopyTo(statusBytes, 0);
+            payload.Add($"PS,{BitConverter.ToString(statusBytes).Replace("-", "")}");
+            // Add the header to the payload
+            payload.Add($"OL,0,XXXXXXXX{EncodeText(page.Rows[0].AsSpan().Slice(8).ToArray())}");
+            // Add page enhancements to the payload, if the page has them and the page is not itself an enhancement page
+            if (pageType == PageType.BasicLevel1 && page.EnhancementData.Any(x => x != null))
+            {
+                for (int i = 0; i < page.EnhancementData.Length; i++)
                 {
-                    pageType = PageType.BasicTOPTable;
-                    pageEncoding = PageEncoding.Hamming84;
-                }
-                else if (magazine.MultipageTablePages.Contains(pageNumber)) // TOP MPT
-                {
-                    pageType = PageType.MultipageTable;
-                    pageEncoding = PageEncoding.Hamming84;
-                }
-                else if (magazine.AdditionalInformationTablePages.Contains(pageNumber)) // TOP AIT
-                {
-                    pageType = PageType.AdditionalInformationTable;
-                    pageEncoding = PageEncoding.HammingWithOddParity;
-                }
-                else if (magazine.MultipageExtensionPages.Contains(pageNumber)) // TOP MPT-EX
-                {
-                    pageType = PageType.MultipageExtension;
-                    pageEncoding = PageEncoding.Hamming84;
-                }
-                else if (page.Number == "FE") // MOT
-                {
-                    pageType = PageType.MagazineOrganisationTable;
-                    pageEncoding = PageEncoding.Hamming84;
-                }
-                else if (magazine.GlobalObjectPage == pageNumber) // GPOP
-                {
-                    pageType = PageType.GlobalObjectDefinition;
-                    pageEncoding = PageEncoding.Hamming2418;
-                }
-                else if (magazine.ObjectPages.Contains(pageNumber)) // POP
-                {
-                    pageType = PageType.ObjectDefinition;
-                    pageEncoding = PageEncoding.Hamming2418;
-                }
-                else if (magazine.GDRCSPages.Contains(pageNumber)) // GDRCS
-                {
-                    pageType = PageType.GlobalDRCS;
-                    pageEncoding = PageEncoding.OddParity;
-                }
-                else if (magazine.DRCSPages.Contains(pageNumber)) // DRCS
-                {
-                    pageType = PageType.DRCS;
-                    pageEncoding = PageEncoding.OddParity;
-                }
-                else
-                {
-                    pageType = PageType.BasicLevel1;
-                    pageEncoding = PageEncoding.OddParity;
-                }
-                // Add page number to payload
-                payload.Add($"PN,{magazine.Number}{page.Number}{page.Subcode.Substring(2)}");
-                // Add subcode to payload
-                payload.Add($"SC,{page.Subcode}");
-                // Add the page function to the payload for pages that aren't standard level 1 pages
-                if (pageType != PageType.BasicLevel1 || pageEncoding != PageEncoding.OddParity)
-                {
-                    payload.Add($"PF,{(int)pageType},{(int)pageEncoding}");
-                }
-                // Create page status bits
-                BitArray statusBits = new BitArray(16);
-                // Set status flag bits
-                statusBits[2] = page.MagazineSerial; // Magazine serial
-                statusBits[7] = true; // Transmit page
-                statusBits[8] = page.Newsflash; // Newsflash
-                statusBits[9] = page.Subtitles; // Subtitle
-                statusBits[10] = page.SuppressHeader; // Suppress Header
-                statusBits[13] = page.InhibitDisplay; // Inhibit Display
-                // Set status language bits if page is a standard level 1 page or a TOP Additional Information Table
-                if (pageType == PageType.BasicLevel1 || pageType == PageType.AdditionalInformationTable)
-                {
-                    statusBits[0] = Convert.ToBoolean(((int)page.NationalOptionCharacterSubset & 0x02) >> 1); // Language (C13)
-                    statusBits[1] = Convert.ToBoolean((int)page.NationalOptionCharacterSubset & 0x01); // Language (C14)
-                    statusBits[15] = Convert.ToBoolean(((int)page.NationalOptionCharacterSubset & 0x03) >> 2); // Language (C12)
-                }
-                // Add the page status to the payload
-                byte[] statusBytes = new byte[2];
-                statusBits.CopyTo(statusBytes, 0);
-                payload.Add($"PS,{BitConverter.ToString(statusBytes).Replace("-", "")}");
-                // Add the header to the payload
-                payload.Add($"OL,0,XXXXXXXX{EncodeText(page.Rows[0].AsSpan().Slice(8).ToArray())}");
-                // Add page enhancements to the payload, if the page has them and the page is not itself an enhancement page
-                if (pageType == PageType.BasicLevel1 && page.EnhancementData.Any(x => x != null))
-                {
-                    for (int i = 0; i < page.EnhancementData.Length; i++)
+                    if (page.EnhancementData[i] != null)
                     {
-                        if (page.EnhancementData[i] != null)
-                        {
-                            // Write the string
-                            payload.Add($"OL,28,{EncodeEnhancement(i, page.EnhancementData[i])}");
-                        }
+                        // Write the string
+                        payload.Add($"OL,28,{EncodeEnhancement(i, page.EnhancementData[i])}");
                     }
                 }
-                if (page.ReplacementData.Any(x => x != null))
+            }
+            if (page.ReplacementData.Any(x => x != null))
+            {
+                for (int i = 0; i < page.ReplacementData.Length; i++)
                 {
-                    for (int i = 0; i < page.ReplacementData.Length; i++)
+                    if (page.ReplacementData[i] != null)
                     {
-                        if (page.ReplacementData[i] != null)
-                        {
-                            // Write the string
-                            payload.Add($"OL,26,{EncodeEnhancement(i, page.ReplacementData[i])}");
-                        }
+                        // Write the string
+                        payload.Add($"OL,26,{EncodeEnhancement(i, page.ReplacementData[i])}");
                     }
                 }
-                // Add page links to the payload using an OL row if the page has them and any of them specify a subcode
-                bool linksSpecifySubcode = page.Links != null ? page.Links.Any(x => x.Subcode != "3F7F") : false;
-                if (linksSpecifySubcode)
+            }
+            // Add page links to the payload using an OL row if the page has them and any of them specify a subcode
+            bool linksSpecifySubcode = page.Links != null ? page.Links.Any(x => x.Subcode != "3F7F") : false;
+            if (linksSpecifySubcode)
+            {
+                payload.Add($"OL,27,{EncodeFastextLinks(page.Links!, page.Magazine, page.DisplayRow24)}");
+            }
+            // Add enhancement links to the payload if the page has them
+            for (int i = 0; i < 2; i++)
+            {
+                if (page.EnhancementLinks[i] != null)
                 {
-                    payload.Add($"OL,27,{EncodeFastextLinks(page.Links!, page.Magazine, page.DisplayRow24)}");
+                    payload.Add($"OL,27,{EncodeEnhancement(4 + i, page.EnhancementLinks[i])}");
                 }
-                // Add enhancement links to the payload if the page has them
-                for (int i = 0; i < 2; i++)
+            }
+            // Loop through each row in the page and add the row to the payload if it contains data using the correct encoding for the page
+            for (int i = 1; i < page.Rows.Length; i++)
+            {
+                if (page.Rows[i] != null)
                 {
-                    if (page.EnhancementLinks[i] != null)
+                    switch (pageEncoding)
                     {
-                        payload.Add($"OL,27,{EncodeEnhancement(4 + i, page.EnhancementLinks[i])}");
+                        case PageEncoding.Hamming84:
+                            payload.Add($"OL,{i},{EncodeHammedData(page.Rows[i])}");
+                            break;
+                        case PageEncoding.Hamming2418:
+                            payload.Add($"OL,{i},{EncodeEnhancement(Decode.Hamming84(page.Rows[i][0]), page.Rows[i])}");
+                            break;
+                        case PageEncoding.HammingWithOddParity:
+                            payload.Add($"OL,{i},{EncodeMixedData(page.Rows[i])}");
+                            break;
+                        default:
+                            payload.Add($"OL,{i},{EncodeText(page.Rows[i])}");
+                            break;
                     }
                 }
-                // Loop through each row in the page and add the row to the payload if it contains data using the correct encoding for the page
-                for (int i = 1; i < page.Rows.Length; i++)
-                {
-                    if (page.Rows[i] != null)
-                    {
-                        switch (pageEncoding)
-                        {
-                            case PageEncoding.Hamming84:
-                                payload.Add($"OL,{i},{EncodeHammedData(page.Rows[i])}");
-                                break;
-                            case PageEncoding.Hamming2418:
-                                payload.Add($"OL,{i},{EncodeEnhancement(Decode.Hamming84(page.Rows[i][0]), page.Rows[i])}");
-                                break;
-                            case PageEncoding.HammingWithOddParity:
-                                payload.Add($"OL,{i},{EncodeMixedData(page.Rows[i])}");
-                                break;
-                            default:
-                                payload.Add($"OL,{i},{EncodeText(page.Rows[i])}");
-                                break;
-                        }
-                    }
-                }
-                // Add fastext page links to the payload using an FL if page has them and they haven't already been added
-                if (page.Links != null && !linksSpecifySubcode)
-                {
-                    payload.Add($"FL,{page.Links[0].Number},{page.Links[1].Number},{page.Links[2].Number},{page.Links[3].Number},{page.Links[4].Number},{page.Links[5].Number}");
-                }
+            }
+            // Add fastext page links to the payload using an FL if page has them and they haven't already been added
+            if (page.Links != null && !linksSpecifySubcode)
+            {
+                payload.Add($"FL,{page.Links[0].Number},{page.Links[1].Number},{page.Links[2].Number},{page.Links[3].Number},{page.Links[4].Number},{page.Links[5].Number}");
             }
             // Return the payload
             return payload;
